@@ -109,7 +109,7 @@ return {
         MaxStashes = 0,                     -- Maximum number of placed storage stashes per apartment (0 = unlimited). NOTE: If using instanced apartments the Buildings.stash counts towards this value.
 
         Starter = {
-            Mode = 'instance',                  -- 'instance' (uses 1 shell/ipl with routing buckets per player) or 'mlo' (legacy physical rooms)
+            Mode = 'mlo',                       -- 'mlo' (physical rooms) or 'instance' (uses 1 shell/ipl with routing buckets per player)
             Type = 'shell',                     -- 'shell' or 'ipl'
             
             -- If Type == 'shell':

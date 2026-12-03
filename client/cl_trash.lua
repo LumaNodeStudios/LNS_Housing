@@ -1953,6 +1953,9 @@ function StartRecordingRobotPath(propertyId, isApartment, furnitureId)
 
     CreateThread(function()
         while IsRecordingPath do
+            DisableControlAction(0, 47, true)
+            DisableControlAction(0, 194, true)
+
             local currentPed = cache.ped or PlayerPedId()
             local pos = GetEntityCoords(currentPed)
             local lastPt = #RecordedWaypoints > 0 and RecordedWaypoints[#RecordedWaypoints] or frontOfDock
@@ -1966,7 +1969,7 @@ function StartRecordingRobotPath(propertyId, isApartment, furnitureId)
                 lib.showTextUI(locale('textui.route_recording_controls', #RecordedWaypoints, maxWaypoints), { position = 'top-center' })
             end
 
-            if IsControlJustPressed(0, 38) then
+            if IsControlJustPressed(0, 38) or IsDisabledControlJustPressed(0, 38) then
                 if #RecordedWaypoints < maxWaypoints then
                     local fallbackZ = pos.z - 0.95
                     local floorZ = GetFloorZAtCoord(pos.x, pos.y, fallbackZ, currentPed)
@@ -1978,14 +1981,7 @@ function StartRecordingRobotPath(propertyId, isApartment, furnitureId)
                 end
             end
 
-            if IsControlJustPressed(0, 177) or IsControlJustPressed(0, 194) then
-                if #RecordedWaypoints > 0 then
-                    table.remove(RecordedWaypoints)
-                    lib.showTextUI(locale('textui.route_recording_controls', #RecordedWaypoints, maxWaypoints), { position = 'top-center' })
-                end
-            end
-
-            if IsControlJustPressed(0, 18) or IsControlJustPressed(0, 201) then
+            if IsControlJustPressed(0, 47) or IsDisabledControlJustPressed(0, 47) or IsControlJustPressed(0, 201) then
                 if #RecordedWaypoints < 2 then
                     Bridge.Client.Notify(locale('notify.record_min_waypoints'), 'error')
                 else
@@ -2007,7 +2003,8 @@ function StartRecordingRobotPath(propertyId, isApartment, furnitureId)
                 end
             end
 
-            if IsControlJustPressed(0, 200) or IsControlJustPressed(0, 322) then
+            if IsControlJustPressed(0, 194) or IsDisabledControlJustPressed(0, 194)
+                or IsControlJustPressed(0, 200) or IsControlJustPressed(0, 322) then
                 IsRecordingPath = false
                 lib.hideTextUI()
                 Bridge.Client.Notify(locale('notify.path_recording_cancelled'), 'inform')
@@ -2296,6 +2293,9 @@ function StartRobotCleanSimulation(propertyId, isApartment, dockFurnitureId)
         FreezeEntityPosition(robotObj, true)
         SetEntityVisible(robotObj, true, false)
         SetEntityAlpha(robotObj, 255, false)
+        if dockTexVar ~= nil then
+            SetObjectTextureVariation(robotObj, dockTexVar)
+        end
         SyncRobotInteriorRoom(robotObj, dockInteriorId, dockRoomKey)
     end
 
