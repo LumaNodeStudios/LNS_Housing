@@ -482,6 +482,15 @@ function EnterApartmentRoom(roomData, buildingId)
             isInstance = true
         }
 
+        local ped = cache.ped or PlayerPedId()
+        local pedCoords = GetEntityCoords(ped)
+        RequestCollisionAtCoord(pedCoords.x, pedCoords.y, pedCoords.z)
+        local colStart = GetGameTimer()
+        while not HasCollisionLoadedAroundEntity(ped) and (GetGameTimer() - colStart) < 1000 do
+            Wait(50)
+            RequestCollisionAtCoord(pedCoords.x, pedCoords.y, pedCoords.z)
+        end
+
         LoadFurnitures(roomData.id)
         if LoadPropertyTrash then LoadPropertyTrash(roomData.id, true) end
 
@@ -551,6 +560,15 @@ function EnterApartmentRoom(roomData, buildingId)
         furniture = roomInfo.furniture or {},
         isApartment = true
     }
+
+    local ped = cache.ped or PlayerPedId()
+    local pedCoords = GetEntityCoords(ped)
+    RequestCollisionAtCoord(pedCoords.x, pedCoords.y, pedCoords.z)
+    local colStart = GetGameTimer()
+    while not HasCollisionLoadedAroundEntity(ped) and (GetGameTimer() - colStart) < 1000 do
+        Wait(50)
+        RequestCollisionAtCoord(pedCoords.x, pedCoords.y, pedCoords.z)
+    end
 
     LoadFurnitures(roomData.id)
     if LoadPropertyTrash then LoadPropertyTrash(roomData.id, true) end

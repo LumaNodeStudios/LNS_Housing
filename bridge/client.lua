@@ -175,7 +175,7 @@ function Bridge.Client.Notify(msg, type, ...)
     })
 end
 
---- Skill Check / Minigame
+-- Skill Check / Minigame
 function Bridge.Client.SkillCheck(difficulty, inputs)
     debugPrint('info', 'SkillCheck minigame started', {difficulty = difficulty, inputs = inputs})
     local keys = inputs or { 'w', 'a', 's', 'd' }
@@ -374,4 +374,80 @@ function Bridge.Client.PlayAudio(opts)
             return nil
         end
     end
+end
+
+-- Resolve interior ID and room key for an entity or fallback reference entity/coords.
+function Bridge.Client.GetEntityInteriorRoom(entity, refEntity, fallbackCoords)
+    local interiorId = 0
+    local roomKey = 0
+
+    if entity and entity ~= 0 and DoesEntityExist(entity) then
+        interiorId = GetInteriorFromEntity(entity)
+        if interiorId ~= 0 then
+            roomKey = GetRoomKeyFromEntity(entity)
+        end
+    end
+
+    if (interiorId == 0 or roomKey == 0) and refEntity and refEntity ~= 0 and DoesEntityExist(refEntity) then
+        local refInt = GetInteriorFromEntity(refEntity)
+        if refInt ~= 0 and (interiorId == 0 or interiorId == refInt) then
+            local refRoom = GetRoomKeyFromEntity(refEntity)
+            if refRoom ~= 0 then
+                interiorId = refInt
+                roomKey = refRoom
+            end
+        end
+    end
+
+    if interiorId == 0 then
+        local probe = fallbackCoords
+        if not probe and entity and entity ~= 0 and DoesEntityExist(entity) then
+            probe = GetEntityCoords(entity)
+        elseif not probe and refEntity and refEntity ~= 0 and DoesEntityExist(refEntity) then
+            probe = GetEntityCoords(refEntity)
+        end
+        if probe then
+            interiorId = GetInteriorAtCoords(probe.x, probe.y, probe.z + 0.5)
+        end
+    end
+
+    if interiorId ~= 0 and roomKey == 0 then
+        local ped = cache and cache.ped or PlayerPedId()
+        if ped and ped ~= 0 and DoesEntityExist(ped) and GetInteriorFromEntity(ped) == interiorId then
+            roomKey = GetRoomKeyFromEntity(ped)
+        end
+        if roomKey == 0 and IsInteriorReady(interiorId) then
+            local viewRoom = GetRoomKeyForGameViewport()
+            if viewRoom and viewRoom ~= 0 then
+                roomKey = viewRoom
+            end
+        end
+    end
+
+    return interiorId, roomKey
+end
+
+-- Bind an entity to its MLO interior room so portal culling does not hide it.
+function Bridge.Client.BindEntityToInteriorRoom(entity, fallbackInterior, fallbackRoomKey, refEntity)
+    if not entity or entity == 0 or not DoesEntityExist(entity) then
+        return 0, 0
+    end
+
+    local coords = GetEntityCoords(entity)
+    local interiorId, roomKey = Bridge.Client.GetEntityInteriorRoom(entity, refEntity, coords)
+
+    if interiorId == 0 and fallbackInterior and fallbackInterior ~= 0 then
+        interiorId = fallbackInterior
+    end
+    if roomKey == 0 and fallbackRoomKey and fallbackRoomKey ~= 0 then
+        if not fallbackInterior or fallbackInterior == 0 or interiorId == fallbackInterior then
+            roomKey = fallbackRoomKey
+        end
+    end
+
+    if interiorId ~= 0 and roomKey ~= 0 then
+        ForceRoomForEntity(entity, interiorId, roomKey)
+    end
+
+    return interiorId, roomKey
 end

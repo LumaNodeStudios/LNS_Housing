@@ -752,6 +752,7 @@ function LoadFurnitures(propertyId)
                     if DoesEntityExist(obj) then
                         SetEntityRotation(obj, rot.x, rot.y, rot.z, 2, true)
                         FreezeEntityPosition(obj, true)
+                        Bridge.Client.BindEntityToInteriorRoom(obj, p.metadata and tonumber(p.metadata.interior_id), nil, cache.ped)
 
                         if f.textureVariation ~= nil then
                             SetObjectTextureVariation(obj, tonumber(f.textureVariation))
@@ -948,6 +949,10 @@ function LoadFurnitures(propertyId)
                         end
 
                         local isCleanDock = (itemData and (itemData.isCleanRobot or itemData.cleanRobotType ~= nil))
+                            or fHash == joaat('prop_cleandock_small_occupied')
+                            or fHash == joaat('prop_cleandock')
+                            or fHash == joaat('prop_cleandock_tall_occupied')
+                            or fHash == joaat('prop_cleandock_tall')
                             or fHash == joaat('mula_prop_cleandock_small_occupied')
                             or fHash == joaat('mula_prop_cleandock')
                             or fHash == joaat('mula_prop_cleandock_tall_occupied')

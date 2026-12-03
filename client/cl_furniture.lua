@@ -803,6 +803,7 @@ Modeler = {
         SetEntityAlpha(curObject, self.CurrentObjectAlpha, false)
         SetEntityDrawOutline(curObject, true)
         SetEntityDrawOutlineColor(255, 255, 255, 255)
+        Bridge.Client.BindEntityToInteriorRoom(curObject, nil, nil, cache.ped)
 
         self.CurrentObject = curObject
 
@@ -902,6 +903,7 @@ Modeler = {
                     SetEntityAlpha(newObj, self.CurrentObjectAlpha, false)
                     SetEntityDrawOutline(newObj, true)
                     SetEntityDrawOutlineColor(255, 255, 255, 255)
+                    Bridge.Client.BindEntityToInteriorRoom(newObj, nil, nil, cache.ped)
 
                     if newTexVar ~= nil then
                         SetObjectTextureVariation(newObj, newTexVar)
@@ -1027,6 +1029,7 @@ Modeler = {
             SetEntityCollision(ent, true, true)
             SetEntityAlpha(ent, 255, false)
             SetEntityDrawOutline(ent, false)
+            Bridge.Client.BindEntityToInteriorRoom(ent, nil, nil, cache.ped)
         end
 
         self.CurrentObject = nil
@@ -1065,7 +1068,7 @@ Modeler = {
         
         if not found then
             local success, groundZ = GetGroundZFor_3dCoord(pos.x, pos.y, pos.z, false)
-            if success then
+            if success and math.abs(groundZ - pos.z) <= 2.5 then
                 targetZ = groundZ
             end
         end
@@ -1150,6 +1153,7 @@ Modeler = {
                 SetEntityCollision(obj, true, true)
                 SetEntityAlpha(obj, 255, false)
                 SetEntityDrawOutline(obj, false)
+                Bridge.Client.BindEntityToInteriorRoom(obj, nil, nil, cache.ped)
                 if item.textureVariation ~= nil then
                     SetObjectTextureVariation(obj, tonumber(item.textureVariation))
                 end
@@ -1534,7 +1538,7 @@ RegisterNUICallback("placeOnGround", function(data, cb)
         end
         if not found then
             local success, groundZ = GetGroundZFor_3dCoord(pos.x, pos.y, pos.z, false)
-            if success then
+            if success and math.abs(groundZ - pos.z) <= 2.5 then
                 targetZ = groundZ
             end
         end

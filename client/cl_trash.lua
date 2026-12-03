@@ -10,6 +10,8 @@ local isThrowingTrash = false
 local FliesParticleHandle = nil
 local isRefreshingTrash = false
 local CachedTrashCoords = {}
+local ActiveCleaningRobots = {}
+local StartingCleaningRobots = {}
 
 local TrashItemConfig = Settings.Trash and Settings.Trash.Item
 local IsTrashItem = TrashItemConfig and TrashItemConfig.Enabled == true
@@ -224,31 +226,52 @@ local function isInteriorValid(pos, expectedInteriorId)
     return intAt == expectedInteriorId
 end
 
-local function GetFloorZAtCoord(x, y, approxZ, ignoreEntity)
-    local testZ = approxZ or (GetEntityCoords(cache.ped).z)
-    local startZ = testZ + 0.6
-    local minZ = testZ - 4.5
+local function IsIgnoredFloorHitEntity(entityHit, ignoreEntity)
+    if not entityHit or entityHit == 0 then return false end
+    if entityHit == cache.ped or entityHit == ignoreEntity then return true end
+    if ActiveCleaningRobots then
+        for _, rData in pairs(ActiveCleaningRobots) do
+            if entityHit == rData.robotObj or entityHit == rData.emptyDockObj then
+                return true
+            end
+        end
+    end
+    if CurrentPropertyTrash and SpawnedTrashProps[CurrentPropertyTrash.propertyId] then
+        for _, propObj in pairs(SpawnedTrashProps[CurrentPropertyTrash.propertyId]) do
+            if propObj == entityHit then
+                return true
+            end
+        end
+    end
+    return false
+end
 
-    for _ = 1, 5 do
-        local ray = StartShapeTestRay(x, y, startZ, x, y, minZ, -1, ignoreEntity or cache.ped, 7)
+local function GetFloorZAtCoord(x, y, approxZ, ignoreEntity)
+    local testZ = approxZ or (GetEntityCoords(cache.ped).z - 0.95)
+    local startZ = testZ + 0.85
+    local minZ = testZ - 1.6
+
+    for _ = 1, 6 do
+        local ray = StartExpensiveSynchronousShapeTestLosProbe(x, y, startZ, x, y, minZ, 17, ignoreEntity or cache.ped, 7)
         local retval, hit, endCoordsResult, surfaceNormal, entityHit = GetShapeTestResult(ray)
 
-        if hit ~= 0 and hit ~= false then
-            if surfaceNormal and surfaceNormal.z > 0.25 then
-                return endCoordsResult.z
-            elseif endCoordsResult and endCoordsResult.z then
+        if hit ~= 0 and hit ~= false and endCoordsResult and endCoordsResult.z then
+            if IsIgnoredFloorHitEntity(entityHit, ignoreEntity) then
                 startZ = endCoordsResult.z - 0.05
                 if startZ <= minZ then break end
+            elseif surfaceNormal and surfaceNormal.z > 0.25 then
+                return endCoordsResult.z
             else
-                break
+                startZ = endCoordsResult.z - 0.05
+                if startZ <= minZ then break end
             end
         else
             break
         end
     end
 
-    local success, groundZ = GetGroundZFor_3dCoord(x, y, testZ, false)
-    if success and math.abs(groundZ - testZ) < 3.5 then
+    local success, groundZ = GetGroundZFor_3dCoord(x, y, testZ + 0.5, false)
+    if success and math.abs(groundZ - testZ) <= 1.25 then
         return groundZ
     end
 
@@ -846,7 +869,7 @@ function RefreshPropertyTrash(propertyId, isApartment)
                     local pos = pileCoords[idx]
                     if pos then
                         local floorZ = GetFloorZAtCoord(pos.x, pos.y, pos.z, existingObj)
-                        local spawnZ = (floorZ and (floorZ + 0.015)) or (pos.z - 0.98)
+                        local spawnZ = (floorZ and (floorZ + 0.015)) or pos.z
                         local finalPos = vec3(pos.x, pos.y, spawnZ)
                         pileCoords[idx] = finalPos
 
@@ -1404,41 +1427,96 @@ exports('RefreshPropertyTrash', RefreshPropertyTrash)
 exports('IsCarryingTrash', function() return IsCarryingTrash end)
 
 local DockModels = {
+    [joaat('prop_cleandock_small_occupied')] = {
+        type = 'small',
+        occupied = 'prop_cleandock_small_occupied',
+        occupiedFallback = 'mula_prop_cleandock_small_occupied',
+        empty = 'prop_cleandock',
+        emptyFallback = 'mula_prop_cleandock',
+        robot = 'prop_cleanrobot_small',
+        robotFallback = 'mula_prop_cleanrobot_small',
+        label = locale('target.small_cleaning_robot'),
+        forwardOffset = 0.70,
+    },
+    [joaat('prop_cleandock')] = {
+        type = 'small',
+        occupied = 'prop_cleandock_small_occupied',
+        occupiedFallback = 'mula_prop_cleandock_small_occupied',
+        empty = 'prop_cleandock',
+        emptyFallback = 'mula_prop_cleandock',
+        robot = 'prop_cleanrobot_small',
+        robotFallback = 'mula_prop_cleanrobot_small',
+        label = locale('target.small_cleaning_robot'),
+        forwardOffset = 0.70,
+    },
+    [joaat('prop_cleandock_tall_occupied')] = {
+        type = 'tall',
+        occupied = 'prop_cleandock_tall_occupied',
+        occupiedFallback = 'mula_prop_cleandock_tall_occupied',
+        empty = 'prop_cleandock_tall',
+        emptyFallback = 'mula_prop_cleandock_tall',
+        robot = 'prop_cleanrobot',
+        robotFallback = 'mula_prop_cleanrobot',
+        label = locale('target.large_cleaning_robot'),
+        forwardOffset = 0.80,
+    },
+    [joaat('prop_cleandock_tall')] = {
+        type = 'tall',
+        occupied = 'prop_cleandock_tall_occupied',
+        occupiedFallback = 'mula_prop_cleandock_tall_occupied',
+        empty = 'prop_cleandock_tall',
+        emptyFallback = 'mula_prop_cleandock_tall',
+        robot = 'prop_cleanrobot',
+        robotFallback = 'mula_prop_cleanrobot',
+        label = locale('target.large_cleaning_robot'),
+        forwardOffset = 0.80,
+    },
     [joaat('mula_prop_cleandock_small_occupied')] = {
         type = 'small',
         occupied = 'mula_prop_cleandock_small_occupied',
+        occupiedFallback = 'prop_cleandock_small_occupied',
         empty = 'mula_prop_cleandock',
+        emptyFallback = 'prop_cleandock',
         robot = 'mula_prop_cleanrobot_small',
+        robotFallback = 'prop_cleanrobot_small',
         label = locale('target.small_cleaning_robot'),
         forwardOffset = 0.70,
     },
     [joaat('mula_prop_cleandock')] = {
         type = 'small',
         occupied = 'mula_prop_cleandock_small_occupied',
+        occupiedFallback = 'prop_cleandock_small_occupied',
         empty = 'mula_prop_cleandock',
+        emptyFallback = 'prop_cleandock',
         robot = 'mula_prop_cleanrobot_small',
+        robotFallback = 'prop_cleanrobot_small',
         label = locale('target.small_cleaning_robot'),
         forwardOffset = 0.70,
     },
     [joaat('mula_prop_cleandock_tall_occupied')] = {
         type = 'tall',
         occupied = 'mula_prop_cleandock_tall_occupied',
+        occupiedFallback = 'prop_cleandock_tall_occupied',
         empty = 'mula_prop_cleandock_tall',
+        emptyFallback = 'prop_cleandock_tall',
         robot = 'mula_prop_cleanrobot',
+        robotFallback = 'prop_cleanrobot',
         label = locale('target.large_cleaning_robot'),
         forwardOffset = 0.80,
     },
     [joaat('mula_prop_cleandock_tall')] = {
         type = 'tall',
         occupied = 'mula_prop_cleandock_tall_occupied',
+        occupiedFallback = 'prop_cleandock_tall_occupied',
         empty = 'mula_prop_cleandock_tall',
+        emptyFallback = 'prop_cleandock_tall',
         robot = 'mula_prop_cleanrobot',
+        robotFallback = 'prop_cleanrobot',
         label = locale('target.large_cleaning_robot'),
         forwardOffset = 0.80,
     },
 }
 
-local ActiveCleaningRobots = {}
 local RegisteredDocks = {}
 local IsRecordingPath = false
 local RecordedWaypoints = {}
@@ -1488,6 +1566,78 @@ local function EnsureModelLoaded(modelInput)
     return HasModelLoaded(hash) and hash or nil
 end
 
+local function ResolveDockModel(primaryModel, fallbackModel)
+    for _, modelName in ipairs({ primaryModel, fallbackModel }) do
+        if modelName and modelName ~= '' then
+            local hash = tonumber(modelName) or GetHashKey(modelName)
+            if hash ~= 0 and IsModelInCdimage(hash) then
+                local loaded = EnsureModelLoaded(hash)
+                if loaded then
+                    return loaded, modelName
+                end
+            end
+        end
+    end
+
+    for _, modelName in ipairs({ primaryModel, fallbackModel }) do
+        if modelName and modelName ~= '' then
+            local loaded = EnsureModelLoaded(modelName)
+            if loaded then
+                return loaded, modelName
+            end
+        end
+    end
+    return nil, nil
+end
+
+local function GetDockConfigByEntity(dockObj)
+    local dockModel = GetEntityModel(dockObj)
+    return DockModels[dockModel] or DockModels[joaat('prop_cleandock_small_occupied')]
+end
+
+local function ComputeDockFrontPosition(dockObj, dockCoords, dockHeading, dockCfg, floorAnchorZ)
+    local dockOffset = (dockCfg and dockCfg.forwardOffset) or 0.70
+    local dockHeadingOffset = (Settings.Trash and Settings.Trash.Robot and Settings.Trash.Robot.DockHeadingOffset) or 180.0
+    local outHeading = (dockHeading + dockHeadingOffset) % 360.0
+    local rad = math.rad(outHeading)
+    local frontX = dockCoords.x - math.sin(rad) * dockOffset
+    local frontY = dockCoords.y + math.cos(rad) * dockOffset
+
+    local frontFloor = GetFloorZAtCoord(frontX, frontY, floorAnchorZ or dockCoords.z, dockObj)
+    local frontZ = (frontFloor and math.abs(frontFloor - (floorAnchorZ or dockCoords.z)) <= 0.50)
+        and (frontFloor + 0.02)
+        or (floorAnchorZ or dockCoords.z)
+
+    return vec3(frontX, frontY, frontZ), outHeading
+end
+
+local function ResolveDockTextureVariation(propertyId, furnitureId, dockObj, furnData, registeredEntry)
+    if furnData and furnData.textureVariation ~= nil then
+        return tonumber(furnData.textureVariation)
+    end
+    if registeredEntry and registeredEntry.textureVariation ~= nil then
+        return tonumber(registeredEntry.textureVariation)
+    end
+    local prop = Properties and (Properties[propertyId] or (tonumber(propertyId) and Properties[tonumber(propertyId)]))
+    if prop and prop.furniture then
+        for _, item in ipairs(prop.furniture) do
+            if item.id == furnitureId or tostring(item.id) == tostring(furnitureId) then
+                if item.textureVariation ~= nil then
+                    return tonumber(item.textureVariation)
+                end
+                break
+            end
+        end
+    end
+    if dockObj and DoesEntityExist(dockObj) and GetObjectTextureVariation then
+        local ok, tex = pcall(GetObjectTextureVariation, dockObj)
+        if ok and tex and tex >= 0 then
+            return tonumber(tex)
+        end
+    end
+    return nil
+end
+
 function IsRobotCleaning(propertyId, isApartment)
     local key = (isApartment and 'apartment_' or 'house_') .. tostring(propertyId)
     return ActiveCleaningRobots[key] ~= nil and ActiveCleaningRobots[key].isRunning == true
@@ -1497,6 +1647,7 @@ function SetupCleanRobotDockTarget(propertyId, furnitureId, entity, furnData, it
     if not entity or not DoesEntityExist(entity) then return end
     local key = (isApartment and 'apartment_' or 'house_') .. tostring(propertyId)
     RegisteredDocks[key] = RegisteredDocks[key] or {}
+    local texVar = ResolveDockTextureVariation(propertyId, furnitureId, entity, furnData, RegisteredDocks[key][tostring(furnitureId)])
     RegisteredDocks[key][tostring(furnitureId)] = {
         entity = entity,
         furnitureId = furnitureId,
@@ -1504,7 +1655,8 @@ function SetupCleanRobotDockTarget(propertyId, furnitureId, entity, furnData, it
         isApartment = isApartment and true or false,
         model = furnData and furnData.model or GetEntityModel(entity),
         position = furnData and furnData.position or GetEntityCoords(entity),
-        rotation = furnData and furnData.rotation or GetEntityRotation(entity, 2)
+        rotation = furnData and furnData.rotation or GetEntityRotation(entity, 2),
+        textureVariation = texVar
     }
 
     local targetPrefix = 'lns_dock_' .. tostring(furnitureId)
@@ -1780,12 +1932,9 @@ function StartRecordingRobotPath(propertyId, isApartment, furnitureId)
     end
 
     local dockCoords = GetEntityCoords(dockObj)
-    local dockModel = GetEntityModel(dockObj)
-    local dockCfg = DockModels[dockModel] or DockModels[joaat('mula_prop_cleandock_small_occupied')]
-    local dockOffset = dockCfg.forwardOffset or 0.70
-    local dockHeadingOffset = (Settings.Trash and Settings.Trash.Robot and Settings.Trash.Robot.DockHeadingOffset) or 180.0
-    local localY = (dockHeadingOffset == 180.0) and -dockOffset or dockOffset
-    local frontOfDock = GetOffsetFromEntityInWorldCoords(dockObj, 0.0, localY, 0.0)
+    local dockHeading = GetEntityHeading(dockObj)
+    local dockCfg = GetDockConfigByEntity(dockObj)
+    local frontOfDock = ComputeDockFrontPosition(dockObj, dockCoords, dockHeading, dockCfg, dockCoords.z)
 
     local ped = cache.ped or PlayerPedId()
     local pedCoords = GetEntityCoords(ped)
@@ -1810,16 +1959,18 @@ function StartRecordingRobotPath(propertyId, isApartment, furnitureId)
 
             local distFromLast = #(vec2(pos.x, pos.y) - vec2(lastPt.x, lastPt.y))
             if distFromLast >= 1.5 and #RecordedWaypoints < maxWaypoints then
-                local foundGround, groundZ = GetGroundZFor_3dCoord(pos.x, pos.y, pos.z, false)
-                local wpZ = foundGround and groundZ + 0.05 or pos.z - 0.95
+                local fallbackZ = pos.z - 0.95
+                local floorZ = GetFloorZAtCoord(pos.x, pos.y, fallbackZ, currentPed)
+                local wpZ = (floorZ and math.abs(floorZ - fallbackZ) <= 0.85) and (floorZ + 0.05) or fallbackZ
                 RecordedWaypoints[#RecordedWaypoints + 1] = vec3(pos.x, pos.y, wpZ)
                 lib.showTextUI(locale('textui.route_recording_controls', #RecordedWaypoints, maxWaypoints), { position = 'top-center' })
             end
 
             if IsControlJustPressed(0, 38) then
                 if #RecordedWaypoints < maxWaypoints then
-                    local foundGround, groundZ = GetGroundZFor_3dCoord(pos.x, pos.y, pos.z, false)
-                    local wpZ = foundGround and groundZ + 0.05 or pos.z - 0.95
+                    local fallbackZ = pos.z - 0.95
+                    local floorZ = GetFloorZAtCoord(pos.x, pos.y, fallbackZ, currentPed)
+                    local wpZ = (floorZ and math.abs(floorZ - fallbackZ) <= 0.85) and (floorZ + 0.05) or fallbackZ
                     RecordedWaypoints[#RecordedWaypoints + 1] = vec3(pos.x, pos.y, wpZ)
                     lib.showTextUI(locale('textui.route_recording_controls', #RecordedWaypoints, maxWaypoints), { position = 'top-center' })
                 else
@@ -1915,7 +2066,21 @@ function PreviewRobotPath(customPath)
     end)
 end
 
-local function MoveRobotToCoord(robotObj, targetCoord, speed, stopDist, cancelRef)
+local function SyncRobotInteriorRoom(robotObj, dockInteriorId, dockRoomKey)
+    if not robotObj or not DoesEntityExist(robotObj) then return end
+    local ped = cache.ped or PlayerPedId()
+    local pedInt = (ped and ped ~= 0) and GetInteriorFromEntity(ped) or 0
+    local pedRoom = (pedInt ~= 0) and GetRoomKeyFromEntity(ped) or 0
+
+    if pedInt ~= 0 and pedRoom ~= 0 and (not dockInteriorId or dockInteriorId == 0 or pedInt == dockInteriorId) then
+        ForceRoomForEntity(robotObj, pedInt, pedRoom)
+        return
+    end
+
+    Bridge.Client.BindEntityToInteriorRoom(robotObj, dockInteriorId, dockRoomKey, ped)
+end
+
+local function MoveRobotToCoord(robotObj, targetCoord, speed, stopDist, cancelRef, navContext)
     stopDist = stopDist or 0.25
     speed = speed or 1.1
     local turnSpeed = 180.0
@@ -1924,8 +2089,13 @@ local function MoveRobotToCoord(robotObj, targetCoord, speed, stopDist, cancelRe
     if not DoesEntityExist(robotObj) then return end
     local curPos = GetEntityCoords(robotObj)
     local curHeading = GetEntityHeading(robotObj)
+    local floorAnchorZ = (navContext and navContext.floorAnchorZ) or curPos.z
     local targetZ = targetCoord.z or curPos.z
+    if math.abs(targetZ - floorAnchorZ) > 1.25 then
+        targetZ = floorAnchorZ
+    end
     local lastTick = GetGameTimer()
+    local lastRoomSyncAt = 0
 
     while DoesEntityExist(robotObj) and (not cancelRef or not cancelRef.cancelRequested) do
         local dx = targetCoord.x - curPos.x
@@ -1953,26 +2123,41 @@ local function MoveRobotToCoord(robotObj, targetCoord, speed, stopDist, cancelRe
             local step = math.min(dist2D, speed * dt)
             local dirX = dx / dist2D
             local dirY = dy / dist2D
+            local nextX = curPos.x + dirX * step
+            local nextY = curPos.y + dirY * step
 
-            local zDiff = targetZ - curPos.z
-            local newZ = targetZ
+            local desiredZ = targetZ
+            local sampledFloor = GetFloorZAtCoord(nextX, nextY, floorAnchorZ, robotObj)
+            if sampledFloor and math.abs(sampledFloor - floorAnchorZ) <= 0.75 then
+                desiredZ = sampledFloor + 0.015
+            elseif desiredZ < (floorAnchorZ - 0.35) then
+                desiredZ = floorAnchorZ
+            end
+
+            local zDiff = desiredZ - curPos.z
+            local newZ = desiredZ
             if math.abs(zDiff) > 0.02 then
                 local zStep = math.max(-speed * dt, math.min(speed * dt, zDiff))
                 newZ = curPos.z + zStep
             end
 
-            curPos = vec3(curPos.x + dirX * step, curPos.y + dirY * step, newZ)
+            curPos = vec3(nextX, nextY, newZ)
             SetEntityCoords(robotObj, curPos.x, curPos.y, curPos.z, false, false, false, false)
+
+            if (now - lastRoomSyncAt) >= 150 or GetInteriorFromEntity(robotObj) == 0 then
+                lastRoomSyncAt = now
+                SyncRobotInteriorRoom(robotObj, navContext and navContext.interiorId, navContext and navContext.roomKey)
+            end
         end
 
         Wait(10)
     end
 end
 
-local function CleanSingleTrashPile(robotObj, propertyId, isApartment, idx, pileObj, cancelRef)
+local function CleanSingleTrashPile(robotObj, propertyId, isApartment, idx, pileObj, cancelRef, navContext)
     if not DoesEntityExist(pileObj) then return end
     local pPos = GetEntityCoords(pileObj)
-    MoveRobotToCoord(robotObj, pPos, 0.7, 0.25, cancelRef)
+    MoveRobotToCoord(robotObj, pPos, 0.7, 0.25, cancelRef, navContext)
     if cancelRef and cancelRef.cancelRequested then return end
 
     local baseHeading = GetEntityHeading(robotObj)
@@ -1991,7 +2176,7 @@ local function CleanSingleTrashPile(robotObj, propertyId, isApartment, idx, pile
     Wait(250)
 end
 
-local function CheckAndCleanNearbyTrash(robotObj, propertyId, isApartment, cleanDist, cancelRef)
+local function CheckAndCleanNearbyTrash(robotObj, propertyId, isApartment, cleanDist, cancelRef, navContext)
     cleanDist = cleanDist or 1.4
     if not SpawnedTrashProps[propertyId] then return false end
     local rPos = GetEntityCoords(robotObj)
@@ -2001,7 +2186,7 @@ local function CheckAndCleanNearbyTrash(robotObj, propertyId, isApartment, clean
             local pPos = GetEntityCoords(pileObj)
             local dist = #(vec2(rPos.x, rPos.y) - vec2(pPos.x, pPos.y))
             if dist <= cleanDist then
-                CleanSingleTrashPile(robotObj, propertyId, isApartment, idx, pileObj, cancelRef)
+                CleanSingleTrashPile(robotObj, propertyId, isApartment, idx, pileObj, cancelRef, navContext)
                 return true
             end
         end
@@ -2011,9 +2196,10 @@ end
 
 function StartRobotCleanSimulation(propertyId, isApartment, dockFurnitureId)
     local key = (isApartment and 'apartment_' or 'house_') .. tostring(propertyId)
-    if ActiveCleaningRobots[key] and ActiveCleaningRobots[key].isRunning then
+    if StartingCleaningRobots[key] or (ActiveCleaningRobots[key] and ActiveCleaningRobots[key].isRunning) then
         return
     end
+    StartingCleaningRobots[key] = true
 
     local dockObj = (LoadedFurniture[propertyId] and LoadedFurniture[propertyId][dockFurnitureId])
         or (RegisteredDocks[key] and RegisteredDocks[key][tostring(dockFurnitureId)] and RegisteredDocks[key][tostring(dockFurnitureId)].entity)
@@ -2031,30 +2217,36 @@ function StartRobotCleanSimulation(propertyId, isApartment, dockFurnitureId)
     end
 
     if not dockObj or not DoesEntityExist(dockObj) then
+        StartingCleaningRobots[key] = nil
         debugPrint('warn', '[LNS_Housing:Trash] Cannot start clean simulation: dock entity not found.')
         return
     end
 
-    local dockModel = GetEntityModel(dockObj)
-    local dockCfg = DockModels[dockModel] or DockModels[joaat('mula_prop_cleandock_small_occupied')]
+    local dockCfg = GetDockConfigByEntity(dockObj)
     local dockCoords = GetEntityCoords(dockObj)
     local dockRot = GetEntityRotation(dockObj, 2)
     local dockHeading = dockRot.z
-    local dockOffset = dockCfg.forwardOffset or 0.70
-    local dockHeadingOffset = (Settings.Trash and Settings.Trash.Robot and Settings.Trash.Robot.DockHeadingOffset) or 180.0
-    local localY = (dockHeadingOffset == 180.0) and -dockOffset or dockOffset
-    local frontOfDock = GetOffsetFromEntityInWorldCoords(dockObj, 0.0, localY, 0.0)
-
-    local foundGround, groundZ = GetGroundZFor_3dCoord(frontOfDock.x, frontOfDock.y, frontOfDock.z + 0.35, false)
-    if foundGround and math.abs(groundZ - dockCoords.z) < 0.65 then
-        frontOfDock = vec3(frontOfDock.x, frontOfDock.y, groundZ + 0.02)
+    local dockFloorZ = GetFloorZAtCoord(dockCoords.x, dockCoords.y, dockCoords.z, dockObj)
+    if not dockFloorZ or math.abs(dockFloorZ - dockCoords.z) > 0.50 then
+        dockFloorZ = dockCoords.z
     end
 
-    local outDir = vec3(frontOfDock.x - dockCoords.x, frontOfDock.y - dockCoords.y, 0.0)
-    local outDist = math.sqrt(outDir.x * outDir.x + outDir.y * outDir.y)
-    local outHeading = (dockHeading + 180.0) % 360.0
-    if outDist > 0.05 then
-        outHeading = (math.deg(math.atan2(-outDir.x, outDir.y)) + 360.0) % 360.0
+    local frontOfDock, outHeading = ComputeDockFrontPosition(dockObj, dockCoords, dockHeading, dockCfg, dockFloorZ)
+    local dockInteriorId, dockRoomKey = Bridge.Client.GetEntityInteriorRoom(dockObj, cache.ped, dockCoords)
+    local registeredDock = RegisteredDocks[key] and RegisteredDocks[key][tostring(dockFurnitureId)]
+    local dockTexVar = ResolveDockTextureVariation(propertyId, dockFurnitureId, dockObj, nil, registeredDock)
+
+    local emptyHash, emptyModelName = ResolveDockModel(dockCfg.empty, dockCfg.emptyFallback)
+    local robotHash, robotModelName = ResolveDockModel(dockCfg.robot, dockCfg.robotFallback)
+    if not emptyHash or not robotHash then
+        StartingCleaningRobots[key] = nil
+        debugPrint('warn', '[LNS_Housing:Trash] Failed to load cleaning robot models:', dockCfg.empty, dockCfg.robot)
+        return
+    end
+
+    if not DoesEntityExist(dockObj) then
+        StartingCleaningRobots[key] = nil
+        return
     end
 
     local targetPrefix = 'lns_dock_' .. tostring(dockFurnitureId)
@@ -2066,44 +2258,67 @@ function StartRobotCleanSimulation(propertyId, isApartment, dockFurnitureId)
     })
     DeleteEntity(dockObj)
 
-    local emptyHash = EnsureModelLoaded(dockCfg.empty)
     local emptyDockObj = CreateObjectNoOffset(emptyHash, dockCoords.x, dockCoords.y, dockCoords.z, false, false, false)
-    SetEntityRotation(emptyDockObj, dockRot.x, dockRot.y, dockRot.z, 2, true)
-    FreezeEntityPosition(emptyDockObj, true)
+    if DoesEntityExist(emptyDockObj) then
+        SetEntityRotation(emptyDockObj, dockRot.x, dockRot.y, dockRot.z, 2, true)
+        FreezeEntityPosition(emptyDockObj, true)
+        SetEntityVisible(emptyDockObj, true, false)
+        SetEntityAlpha(emptyDockObj, 255, false)
+        if dockTexVar ~= nil then
+            SetObjectTextureVariation(emptyDockObj, dockTexVar)
+        end
+        Bridge.Client.BindEntityToInteriorRoom(emptyDockObj, dockInteriorId, dockRoomKey, cache.ped)
+    end
     if LoadedFurniture[propertyId] then
         LoadedFurniture[propertyId][dockFurnitureId] = emptyDockObj
     end
 
-    exports.ox_target:addLocalEntity(emptyDockObj, {
-        {
-            name = targetPrefix .. '_stop',
-            icon = 'fas fa-circle-stop',
-            label = locale('target.recall_to_dock'),
-            distance = 2.0,
-            onSelect = function()
-                StopRobotCleaning(propertyId, isApartment)
-            end
-        }
-    })
+    if DoesEntityExist(emptyDockObj) then
+        exports.ox_target:addLocalEntity(emptyDockObj, {
+            {
+                name = targetPrefix .. '_stop',
+                icon = 'fas fa-circle-stop',
+                label = locale('target.recall_to_dock'),
+                distance = 2.0,
+                onSelect = function()
+                    StopRobotCleaning(propertyId, isApartment)
+                end
+            }
+        })
+    end
 
-    local robotHash = EnsureModelLoaded(dockCfg.robot)
     local robotObj = CreateObjectNoOffset(robotHash, dockCoords.x, dockCoords.y, dockCoords.z, false, false, false)
-    SetEntityRotation(robotObj, dockRot.x, dockRot.y, dockRot.z, 2, true)
-    SetEntityHeading(robotObj, outHeading)
-    SetEntityCollision(robotObj, false, false)
+    if DoesEntityExist(robotObj) then
+        SetEntityRotation(robotObj, dockRot.x, dockRot.y, dockRot.z, 2, true)
+        SetEntityHeading(robotObj, outHeading)
+        SetEntityCollision(robotObj, false, false)
+        SetEntityHasGravity(robotObj, false)
+        FreezeEntityPosition(robotObj, true)
+        SetEntityVisible(robotObj, true, false)
+        SetEntityAlpha(robotObj, 255, false)
+        SyncRobotInteriorRoom(robotObj, dockInteriorId, dockRoomKey)
+    end
 
     local robotTargetName = 'lns_robot_ent_' .. tostring(dockFurnitureId)
-    exports.ox_target:addLocalEntity(robotObj, {
-        {
-            name = robotTargetName,
-            icon = 'fas fa-house-chimney',
-            label = locale('target.recall_to_dock'),
-            distance = 2.0,
-            onSelect = function()
-                StopRobotCleaning(propertyId, isApartment)
-            end
-        }
-    })
+    if DoesEntityExist(robotObj) then
+        exports.ox_target:addLocalEntity(robotObj, {
+            {
+                name = robotTargetName,
+                icon = 'fas fa-house-chimney',
+                label = locale('target.recall_to_dock'),
+                distance = 2.0,
+                onSelect = function()
+                    StopRobotCleaning(propertyId, isApartment)
+                end
+            }
+        })
+    end
+
+    local navContext = {
+        floorAnchorZ = dockFloorZ,
+        interiorId = dockInteriorId,
+        roomKey = dockRoomKey
+    }
 
     local cancelRef = { cancelRequested = false }
     ActiveCleaningRobots[key] = {
@@ -2113,11 +2328,15 @@ function StartRobotCleanSimulation(propertyId, isApartment, dockFurnitureId)
         dockCoords = dockCoords,
         dockRot = dockRot,
         dockCfg = dockCfg,
+        dockTexVar = dockTexVar,
+        dockInteriorId = dockInteriorId,
+        dockRoomKey = dockRoomKey,
         robotObj = robotObj,
         emptyDockObj = emptyDockObj,
         isRunning = true,
         cancelRef = cancelRef
     }
+    StartingCleaningRobots[key] = nil
 
     Bridge.Client.Notify(locale('notify.robot_deployed'), 'inform')
 
@@ -2134,11 +2353,13 @@ function StartRobotCleanSimulation(propertyId, isApartment, dockFurnitureId)
             local curZ = dockCoords.z + (frontOfDock.z - dockCoords.z) * progress
             SetEntityCoords(robotObj, curX, curY, curZ, false, false, false, false)
             SetEntityHeading(robotObj, outHeading)
+            SyncRobotInteriorRoom(robotObj, dockInteriorId, dockRoomKey)
             Wait(12)
         end
         if DoesEntityExist(robotObj) then
             SetEntityCoords(robotObj, frontOfDock.x, frontOfDock.y, frontOfDock.z, false, false, false, false)
             SetEntityHeading(robotObj, outHeading)
+            SyncRobotInteriorRoom(robotObj, dockInteriorId, dockRoomKey)
         end
 
         local data = lib.callback.await('LNS_Housing:server:getRobotData', false, propertyId, isApartment)
@@ -2172,20 +2393,20 @@ function StartRobotCleanSimulation(propertyId, isApartment, dockFurnitureId)
 
         for _, wp in ipairs(route) do
             if cancelRef.cancelRequested then break end
-            MoveRobotToCoord(robotObj, wp, moveSpeed, 0.3, cancelRef)
-            CheckAndCleanNearbyTrash(robotObj, propertyId, isApartment, 1.4, cancelRef)
+            MoveRobotToCoord(robotObj, wp, moveSpeed, 0.3, cancelRef, navContext)
+            CheckAndCleanNearbyTrash(robotObj, propertyId, isApartment, 1.4, cancelRef, navContext)
         end
 
         if not cancelRef.cancelRequested and SpawnedTrashProps[propertyId] then
             for idx, pileObj in pairs(SpawnedTrashProps[propertyId]) do
                 if DoesEntityExist(pileObj) and not cancelRef.cancelRequested then
-                    CleanSingleTrashPile(robotObj, propertyId, isApartment, idx, pileObj, cancelRef)
+                    CleanSingleTrashPile(robotObj, propertyId, isApartment, idx, pileObj, cancelRef, navContext)
                 end
             end
         end
 
         if DoesEntityExist(robotObj) then
-            MoveRobotToCoord(robotObj, frontOfDock, moveSpeed, 0.18)
+            MoveRobotToCoord(robotObj, frontOfDock, moveSpeed, 0.18, nil, navContext)
         end
 
         local alignStart = GetGameTimer()
@@ -2223,6 +2444,7 @@ function StartRobotCleanSimulation(propertyId, isApartment, dockFurnitureId)
             local curZ = rPos.z + (dockCoords.z - rPos.z) * progress
             SetEntityCoords(robotObj, curX, curY, curZ, false, false, false, false)
             SetEntityHeading(robotObj, outHeading)
+            SyncRobotInteriorRoom(robotObj, dockInteriorId, dockRoomKey)
             Wait(12)
         end
 
@@ -2231,27 +2453,46 @@ function StartRobotCleanSimulation(propertyId, isApartment, dockFurnitureId)
             DeleteEntity(robotObj)
         end
 
+        if not ActiveCleaningRobots[key] then
+            if DoesEntityExist(emptyDockObj) then
+                exports.ox_target:removeLocalEntity(emptyDockObj, targetPrefix .. '_stop')
+                DeleteEntity(emptyDockObj)
+            end
+            return
+        end
+
+        local occHash, occModelName = ResolveDockModel(dockCfg.occupied, dockCfg.occupiedFallback)
+
         if DoesEntityExist(emptyDockObj) then
             exports.ox_target:removeLocalEntity(emptyDockObj, targetPrefix .. '_stop')
             DeleteEntity(emptyDockObj)
         end
 
-        if not ActiveCleaningRobots[key] and not LoadedFurniture[propertyId] then
+        if not occHash then
+            ActiveCleaningRobots[key] = nil
             return
         end
 
-        local occHash = EnsureModelLoaded(dockCfg.occupied)
         local occupiedDockObj = CreateObjectNoOffset(occHash, dockCoords.x, dockCoords.y, dockCoords.z, false, false, false)
-        SetEntityRotation(occupiedDockObj, dockRot.x, dockRot.y, dockRot.z, 2, true)
-        FreezeEntityPosition(occupiedDockObj, true)
+        if DoesEntityExist(occupiedDockObj) then
+            SetEntityRotation(occupiedDockObj, dockRot.x, dockRot.y, dockRot.z, 2, true)
+            FreezeEntityPosition(occupiedDockObj, true)
+            SetEntityVisible(occupiedDockObj, true, false)
+            SetEntityAlpha(occupiedDockObj, 255, false)
+            if dockTexVar ~= nil then
+                SetObjectTextureVariation(occupiedDockObj, dockTexVar)
+            end
+            Bridge.Client.BindEntityToInteriorRoom(occupiedDockObj, dockInteriorId, dockRoomKey, cache.ped)
+        end
         if LoadedFurniture[propertyId] then
             LoadedFurniture[propertyId][dockFurnitureId] = occupiedDockObj
         end
 
         SetupCleanRobotDockTarget(propertyId, dockFurnitureId, occupiedDockObj, {
-            model = dockCfg.occupied,
+            model = occModelName or dockCfg.occupied,
             position = dockCoords,
-            rotation = dockRot
+            rotation = dockRot,
+            textureVariation = dockTexVar
         }, nil, isApartment)
 
         ActiveCleaningRobots[key] = nil
