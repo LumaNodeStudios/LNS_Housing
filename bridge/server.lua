@@ -658,6 +658,7 @@ function Bridge.Server.RegisterGarage(propertyId, label, garageData)
             spawnPoints = { spawnCoords },
             vehicleType = 'car',
             storeCoords = openCoords,
+            distance = 5,
             access = function(source, _garageId)
                 local p = Properties and Properties[propertyId]
                 if not p or not p.metadata or not p.metadata.garage_data then return false end
