@@ -6,7 +6,7 @@ this_is_a_map 'yes'
 
 author 'LumaNode Studios'
 description 'LumaNode Studios - Advanced Housing System'
-version '1.0.0'
+version '1.0.1'
 
 ui_page 'web/dist/index.html'
 
