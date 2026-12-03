@@ -38,8 +38,6 @@ end
 -- Auto-detect active inventory system
 if GetResourceState('ox_inventory') == 'started' then
     Bridge.Inventory = 'ox_inventory'
-elseif GetResourceState('inventory') == 'started' then
-    Bridge.Inventory = 'Chezza-Inventory'
 end
 
 local Settings = lib.load('shared.settings')
